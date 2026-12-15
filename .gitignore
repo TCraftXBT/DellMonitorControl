@@ -1,0 +1,13 @@
+# Build outputs
+*.exe
+*.pdb
+*.zip
+bin/
+obj/
+
+# Local user config & IDE files
+config.json
+.vs/
+.vscode/
+*.user
+*.suo
