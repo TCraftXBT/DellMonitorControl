@@ -109,6 +109,9 @@ namespace DellMonitorControl
 
             bool showHelp = false;
             bool listOnly = false;
+            bool outputsOnly = false;
+            string disconnectArg = null;
+            string reconnectArg = null;
             string monitorFilter = null;
             string inputArg = null;
             string pbpArg = null;
@@ -129,6 +132,18 @@ namespace DellMonitorControl
                 else if (string.Equals(arg, "--list", StringComparison.OrdinalIgnoreCase))
                 {
                     listOnly = true;
+                }
+                else if (string.Equals(arg, "--outputs", StringComparison.OrdinalIgnoreCase))
+                {
+                    outputsOnly = true;
+                }
+                else if (string.Equals(arg, "--disconnect", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    disconnectArg = args[++i];
+                }
+                else if (string.Equals(arg, "--reconnect", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    reconnectArg = args[++i];
                 }
                 else if (string.Equals(arg, "--lang", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 {
@@ -184,10 +199,57 @@ namespace DellMonitorControl
                 return 0;
             }
 
+            if (outputsOnly)
+            {
+                PrintDisplayOutputs(DisplayOutputController.ScanDisplayOutputs());
+                return 0;
+            }
+
+            if (disconnectArg != null)
+            {
+                List<DisplayOutputInfo> outs = DisplayOutputController.ScanDisplayOutputs();
+                DisplayOutputInfo matched = ResolveDisplayOutput(outs, disconnectArg);
+                if (matched == null)
+                {
+                    Console.WriteLine(L.F("cli.output_not_found", disconnectArg));
+                    return 1;
+                }
+                string err;
+                bool ok = DisplayOutputController.Disconnect(matched, out err);
+                Console.WriteLine(ok
+                    ? string.Format("Disconnected: {0}", matched.DisplayLabel)
+                    : string.Format("Disconnect failed ({0}): {1}", matched.DisplayLabel, err));
+                return ok ? 0 : 1;
+            }
+
+            if (reconnectArg != null)
+            {
+                string err;
+                if (string.Equals(reconnectArg, "all", StringComparison.OrdinalIgnoreCase))
+                {
+                    bool okAll = DisplayOutputController.ReconnectAll(out err);
+                    Console.WriteLine(okAll ? "Reconnected all displays." : "Reconnect all failed: " + err);
+                    return okAll ? 0 : 1;
+                }
+                List<DisplayOutputInfo> outs = DisplayOutputController.ScanDisplayOutputs();
+                DisplayOutputInfo matched = ResolveDisplayOutput(outs, reconnectArg);
+                if (matched == null)
+                {
+                    Console.WriteLine(L.F("cli.output_not_found", reconnectArg));
+                    return 1;
+                }
+                bool ok = DisplayOutputController.Reconnect(matched, out err);
+                Console.WriteLine(ok
+                    ? string.Format("Reconnected: {0}", matched.DisplayLabel)
+                    : string.Format("Reconnect failed ({0}): {1}", matched.DisplayLabel, err));
+                return ok ? 0 : 1;
+            }
+
             List<MonitorInfo> monitors = DdcController.ScanMonitors();
             if (listOnly)
             {
                 PrintMonitors(monitors);
+                PrintDisplayOutputs(DisplayOutputController.ScanDisplayOutputs());
                 return 0;
             }
 
@@ -410,6 +472,49 @@ namespace DellMonitorControl
             }
         }
 
+        private static DisplayOutputInfo ResolveDisplayOutput(List<DisplayOutputInfo> outputs, string filter)
+        {
+            if (outputs == null || outputs.Count == 0 || string.IsNullOrEmpty(filter)) return null;
+            int idx;
+            if (int.TryParse(filter, out idx))
+            {
+                for (int i = 0; i < outputs.Count; i++)
+                {
+                    if (outputs[i].Index == idx) return outputs[i];
+                }
+            }
+            for (int i = 0; i < outputs.Count; i++)
+            {
+                if (outputs[i].FriendlyName.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    outputs[i].GdiDeviceName.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0 ||
+                    outputs[i].PortTypeName.IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    return outputs[i];
+                }
+            }
+            return null;
+        }
+
+        private static void PrintDisplayOutputs(List<DisplayOutputInfo> outputs)
+        {
+            Console.WriteLine("=== Windows Display Outputs ===");
+            if (outputs == null || outputs.Count == 0)
+            {
+                Console.WriteLine("  (none)");
+                return;
+            }
+            for (int i = 0; i < outputs.Count; i++)
+            {
+                DisplayOutputInfo o = outputs[i];
+                Console.WriteLine(string.Format("  [{0}] {1} | Status={2}{3}",
+                    o.Index,
+                    o.DisplayLabel,
+                    o.IsActive ? "Active" : "Disconnected",
+                    string.IsNullOrEmpty(o.GdiDeviceName) ? string.Empty : " | " + o.GdiDeviceName));
+            }
+            Console.WriteLine();
+        }
+
         private static void PrintHelp()
         {
             Console.WriteLine(L.T("cli.help_header"));
@@ -429,6 +534,9 @@ namespace DellMonitorControl
             Console.WriteLine(L.T("cli.help_swap_u"));
             Console.WriteLine(L.T("cli.help_preset"));
             Console.WriteLine(L.T("cli.help_vcp"));
+            Console.WriteLine(L.T("cli.help_outputs"));
+            Console.WriteLine(L.T("cli.help_disconnect"));
+            Console.WriteLine(L.T("cli.help_reconnect"));
             Console.WriteLine(L.T("cli.help_lang"));
         }
     }

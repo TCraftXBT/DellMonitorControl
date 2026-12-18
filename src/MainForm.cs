@@ -29,6 +29,7 @@ namespace DellMonitorControl
         private readonly uint _showExistingMsg;
         private AppConfig _config;
         private List<MonitorInfo> _monitors;
+        private List<DisplayOutputInfo> _displayOutputs;
         private int _selectedMonitorIndex;
         private bool _isBusy;
         private bool _allowRealExit;
@@ -64,6 +65,11 @@ namespace DellMonitorControl
         private FlowLayoutPanel _flowSubInputs;
         private Label _lblSubHint;
 
+        private RoundedPanel _cardOutputs;
+        private Label _lblOutputsTitle;
+        private PillButton _btnReconnectAll;
+        private Panel _outputListPanel;
+
         private RoundedPanel _cardPresets;
         private Label _lblPresetsTitle;
         private PillButton _btnAddPreset;
@@ -80,6 +86,7 @@ namespace DellMonitorControl
             _startMinimized = startMinimized;
             _showExistingMsg = showExistingMsg;
             _monitors = new List<MonitorInfo>();
+            _displayOutputs = new List<DisplayOutputInfo>();
             _config = ConfigManager.Load();
 
             if (!string.IsNullOrWhiteSpace(langOverride))
@@ -248,6 +255,7 @@ namespace DellMonitorControl
             BuildMainInputCard();
             BuildPbpCard();
             BuildSubInputCard();
+            BuildDisplayOutputsCard();
             BuildPresetsCard();
         }
 
@@ -288,6 +296,8 @@ namespace DellMonitorControl
             _lblMainTitle.Text = L.T("card.main_input");
             _lblPbpTitle.Text = L.T("card.pbp");
             _lblSubTitle.Text = L.T("card.sub_input");
+            _lblOutputsTitle.Text = L.T("card.outputs");
+            _btnReconnectAll.Text = L.T("output.reconnect_all");
             _lblPresetsTitle.Text = L.T("card.presets");
             _btnAddPreset.Text = L.T("card.add_preset");
 
@@ -306,6 +316,7 @@ namespace DellMonitorControl
                 MonitorInfo cur = GetCurrentMonitor();
                 PopulateMonitorCombo(cur != null ? cur.DeviceName : string.Empty, cur != null ? cur.ModelName : string.Empty);
                 RenderSelectedMonitor();
+                RenderDisplayOutputs();
                 RenderPresets();
                 RebuildTrayMenu();
                 if (!_isBusy)
@@ -315,6 +326,7 @@ namespace DellMonitorControl
             }
             else
             {
+                RenderDisplayOutputs();
                 RenderPresets();
                 RebuildTrayMenu();
             }
@@ -366,6 +378,33 @@ namespace DellMonitorControl
             _flowSubInputs.BackColor = Theme.BgCard;
             _cardSubInput.Controls.Add(_flowSubInputs);
             _cardStack.Controls.Add(_cardSubInput);
+        }
+
+        private void BuildDisplayOutputsCard()
+        {
+            Label dummy;
+            _cardOutputs = CreateCard(L.T("card.outputs"), out _lblOutputsTitle, out dummy);
+            _lblOutputsTitle.Width = 370;
+            dummy.Visible = false;
+
+            _btnReconnectAll = new PillButton();
+            _btnReconnectAll.Text = L.T("output.reconnect_all");
+            _btnReconnectAll.IsAccent = true;
+            _btnReconnectAll.Size = new Size(108, 28);
+            _btnReconnectAll.Font = Theme.CreateFont(8.5f, FontStyle.Regular);
+            _btnReconnectAll.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            _btnReconnectAll.Location = new Point(_cardOutputs.Width - 122, 10);
+            _btnReconnectAll.Visible = false;
+            _btnReconnectAll.Click += delegate { RunDisplayOutputCommand(L.T("output.act_reconnect_all"), delegate(out string err) { return DisplayOutputController.ReconnectAll(out err); }); };
+            _cardOutputs.Controls.Add(_btnReconnectAll);
+
+            _outputListPanel = new Panel();
+            _outputListPanel.Location = new Point(14, 44);
+            _outputListPanel.Size = new Size(510, 44);
+            _outputListPanel.BackColor = Theme.BgCard;
+            _cardOutputs.Controls.Add(_outputListPanel);
+
+            _cardStack.Controls.Add(_cardOutputs);
         }
 
         private void BuildPresetsCard()
@@ -559,6 +598,7 @@ namespace DellMonitorControl
             ThreadPool.QueueUserWorkItem(delegate
             {
                 List<MonitorInfo> scanned = null;
+                List<DisplayOutputInfo> outputs = null;
                 string err = null;
                 try
                 {
@@ -574,6 +614,7 @@ namespace DellMonitorControl
                         }
                         scanned = _monitors;
                     }
+                    outputs = DisplayOutputController.ScanDisplayOutputs();
                 }
                 catch (Exception ex)
                 {
@@ -590,8 +631,10 @@ namespace DellMonitorControl
                     }
 
                     _monitors = scanned ?? new List<MonitorInfo>();
+                    _displayOutputs = outputs ?? new List<DisplayOutputInfo>();
                     PopulateMonitorCombo(prevDevice, prevModel);
                     RenderSelectedMonitor();
+                    RenderDisplayOutputs();
                     RenderPresets();
                     RebuildTrayMenu();
 
@@ -782,6 +825,180 @@ namespace DellMonitorControl
             ResizeCards();
         }
 
+        private delegate bool DisplayOutputAction(out string errorMsg);
+
+        private void RunDisplayOutputCommand(string actionDesc, DisplayOutputAction action)
+        {
+            if (_isBusy) return;
+            SetBusy(true, L.F("status.executing", actionDesc));
+
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                bool ok = false;
+                string errMsg = null;
+                try
+                {
+                    ok = action(out errMsg);
+                    Thread.Sleep(600);
+                }
+                catch (Exception ex)
+                {
+                    errMsg = ex.Message;
+                }
+
+                List<MonitorInfo> newMonitors = null;
+                List<DisplayOutputInfo> newOutputs = null;
+                try
+                {
+                    newMonitors = DdcController.ScanMonitors();
+                    newOutputs = DisplayOutputController.ScanDisplayOutputs();
+                }
+                catch
+                {
+                }
+
+                SafeInvoke(delegate
+                {
+                    SetBusy(false, null);
+                    if (newMonitors != null)
+                    {
+                        MonitorInfo cur = GetCurrentMonitor();
+                        string pd = cur != null ? cur.DeviceName : string.Empty;
+                        string pm = cur != null ? cur.ModelName : string.Empty;
+                        _monitors = newMonitors;
+                        PopulateMonitorCombo(pd, pm);
+                        RenderSelectedMonitor();
+                    }
+                    if (newOutputs != null)
+                    {
+                        _displayOutputs = newOutputs;
+                        RenderDisplayOutputs();
+                    }
+                    RebuildTrayMenu();
+
+                    if (ok)
+                    {
+                        SetStatus(L.F("status.done", actionDesc), false);
+                    }
+                    else
+                    {
+                        SetStatus(L.F("status.error", actionDesc, string.IsNullOrEmpty(errMsg) ? "Failed" : errMsg), true);
+                    }
+                });
+            });
+        }
+
+        private void RenderDisplayOutputs()
+        {
+            if (_outputListPanel == null) return;
+            _outputListPanel.Controls.Clear();
+            int w = _outputListPanel.Width;
+
+            if (_displayOutputs == null || _displayOutputs.Count == 0)
+            {
+                _btnReconnectAll.Visible = false;
+                Label empty = new Label();
+                empty.Text = L.T("output.empty");
+                empty.ForeColor = Theme.TextMuted;
+                empty.Location = new Point(0, 6);
+                empty.Size = new Size(w, 26);
+                _outputListPanel.Controls.Add(empty);
+                _outputListPanel.Height = 36;
+                ResizeCards();
+                return;
+            }
+
+            int activeCount = 0;
+            bool hasDisconnected = false;
+            for (int i = 0; i < _displayOutputs.Count; i++)
+            {
+                if (_displayOutputs[i].IsActive) activeCount++;
+                else hasDisconnected = true;
+            }
+            _btnReconnectAll.Visible = hasDisconnected;
+
+            int y = 0;
+            for (int i = 0; i < _displayOutputs.Count; i++)
+            {
+                DisplayOutputInfo output = _displayOutputs[i];
+                Panel row = new Panel();
+                row.Location = new Point(0, y);
+                row.Size = new Size(w, 44);
+                row.BackColor = Color.FromArgb(26, 29, 36);
+                row.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+                Label lblState = new Label();
+                lblState.Text = output.IsActive ? L.T("output.active") : L.T("output.disconnected");
+                lblState.Font = Theme.CreateFont(8.2f, FontStyle.Bold);
+                lblState.ForeColor = output.IsActive ? Theme.AccentSuccess : Theme.AccentWarning;
+                lblState.Location = new Point(10, 12);
+                lblState.Size = new Size(92, 20);
+                row.Controls.Add(lblState);
+
+                string sub = string.IsNullOrEmpty(output.GdiDeviceName)
+                    ? output.PortTypeName
+                    : string.Format("{0} · {1}", output.PortTypeName, output.GdiDeviceName);
+
+                Label lblName = new Label();
+                lblName.Text = !string.IsNullOrEmpty(output.FriendlyName) ? output.FriendlyName : output.DisplayLabel;
+                lblName.Font = Theme.CreateFont(9.2f, FontStyle.Bold);
+                lblName.ForeColor = output.IsActive ? Theme.TextPrimary : Theme.TextSecondary;
+                lblName.Location = new Point(106, 4);
+                lblName.Size = new Size(Math.Max(140, w - 220), 20);
+                lblName.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                row.Controls.Add(lblName);
+
+                Label lblMeta = new Label();
+                lblMeta.Text = (output.IsActive && activeCount <= 1) ? string.Format("{0} · {1}", sub, L.T("output.single_hint")) : sub;
+                lblMeta.Font = Theme.CreateFont(8f, FontStyle.Regular);
+                lblMeta.ForeColor = Theme.TextSecondary;
+                lblMeta.Location = new Point(106, 23);
+                lblMeta.Size = new Size(Math.Max(140, w - 220), 18);
+                lblMeta.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                row.Controls.Add(lblMeta);
+
+                PillButton btnToggle = new PillButton();
+                btnToggle.Font = Theme.CreateFont(8.5f, FontStyle.Regular);
+                btnToggle.Size = new Size(96, 29);
+                btnToggle.Location = new Point(w - 104, 7);
+                btnToggle.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                DisplayOutputInfo captured = output;
+
+                if (output.IsActive)
+                {
+                    btnToggle.Text = L.T("output.btn_disconnect");
+                    btnToggle.IsDanger = true;
+                    btnToggle.Enabled = activeCount > 1;
+                    btnToggle.Click += delegate
+                    {
+                        RunDisplayOutputCommand(L.F("output.act_disconnect", captured.DisplayLabel), delegate(out string err)
+                        {
+                            return DisplayOutputController.Disconnect(captured, out err);
+                        });
+                    };
+                }
+                else
+                {
+                    btnToggle.Text = L.T("output.btn_reconnect");
+                    btnToggle.IsAccent = true;
+                    btnToggle.Click += delegate
+                    {
+                        RunDisplayOutputCommand(L.F("output.act_reconnect", captured.DisplayLabel), delegate(out string err)
+                        {
+                            return DisplayOutputController.Reconnect(captured, out err);
+                        });
+                    };
+                }
+
+                row.Controls.Add(btnToggle);
+                _outputListPanel.Controls.Add(row);
+                y += 50;
+            }
+
+            _outputListPanel.Height = y;
+            ResizeCards();
+        }
+
         private void RenderPresets()
         {
             _presetListPanel.Controls.Clear();
@@ -917,6 +1134,13 @@ namespace DellMonitorControl
                 _flowSubInputs.MaximumSize = new Size(cardWidth - 28, 0);
                 _flowSubInputs.Width = cardWidth - 28;
                 _cardSubInput.Height = 42 + Math.Max(46, _flowSubInputs.PreferredSize.Height) + 12;
+            }
+
+            if (_cardOutputs != null)
+            {
+                _cardOutputs.Width = cardWidth;
+                _outputListPanel.Width = cardWidth - 28;
+                _cardOutputs.Height = 44 + Math.Max(36, _outputListPanel.Height) + 12;
             }
 
             _cardPresets.Width = cardWidth;
@@ -1176,6 +1400,63 @@ namespace DellMonitorControl
                 }
 
                 _trayMenu.Items.Add(monMenu);
+            }
+
+            if (_displayOutputs != null && _displayOutputs.Count > 0)
+            {
+                _trayMenu.Items.Add(new ToolStripSeparator());
+                ToolStripMenuItem outputsMenu = new ToolStripMenuItem(L.T("tray.outputs"));
+                int activeCount = 0;
+                bool hasDisconnected = false;
+                for (int i = 0; i < _displayOutputs.Count; i++)
+                {
+                    if (_displayOutputs[i].IsActive) activeCount++;
+                    else hasDisconnected = true;
+                }
+
+                for (int i = 0; i < _displayOutputs.Count; i++)
+                {
+                    DisplayOutputInfo output = _displayOutputs[i];
+                    DisplayOutputInfo capOut = output;
+                    if (output.IsActive)
+                    {
+                        ToolStripMenuItem item = new ToolStripMenuItem(L.F("tray.output_disconnect", output.DisplayLabel));
+                        item.Enabled = activeCount > 1;
+                        item.Click += delegate
+                        {
+                            RunDisplayOutputCommand(L.F("output.act_disconnect", capOut.DisplayLabel), delegate(out string err)
+                            {
+                                return DisplayOutputController.Disconnect(capOut, out err);
+                            });
+                        };
+                        outputsMenu.DropDownItems.Add(item);
+                    }
+                    else
+                    {
+                        ToolStripMenuItem item = new ToolStripMenuItem(L.F("tray.output_reconnect", output.DisplayLabel));
+                        item.Click += delegate
+                        {
+                            RunDisplayOutputCommand(L.F("output.act_reconnect", capOut.DisplayLabel), delegate(out string err)
+                            {
+                                return DisplayOutputController.Reconnect(capOut, out err);
+                            });
+                        };
+                        outputsMenu.DropDownItems.Add(item);
+                    }
+                }
+
+                if (hasDisconnected)
+                {
+                    outputsMenu.DropDownItems.Add(new ToolStripSeparator());
+                    outputsMenu.DropDownItems.Add(L.T("output.reconnect_all"), null, delegate
+                    {
+                        RunDisplayOutputCommand(L.T("output.act_reconnect_all"), delegate(out string err)
+                        {
+                            return DisplayOutputController.ReconnectAll(out err);
+                        });
+                    });
+                }
+                _trayMenu.Items.Add(outputsMenu);
             }
 
             if (_config.Presets.Count > 0)

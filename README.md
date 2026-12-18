@@ -12,6 +12,7 @@
 
 ## 主要功能 / Features
 
+- **本机显示输出信号断开 / 重连 (Windows CCD)**：一键停止本机显卡向指定显示器输出信号（等同于 Windows 显示设置“断开此显示器的连接”，解决双主机共用显示器时另一台电脑窗口仍停留在不可见副屏的问题），支持随时一键重连或全部重连（内置保护机制，防止误断开最后一个活动屏幕）。
 - **多语言界面 (i18n)**：内置 **简体中文 / 繁體中文 / English**，首次启动自动匹配系统语言，并可在底部栏实时切换（配置自动持久化）。
 - **多显示器自动识别**：自动读取显示器 `Capabilities` 字符串解析真实型号（例如 `P3421W`、`U2723QE`、`U3824DW`、`Dell E2423H` 等）及每台显示器支持的输入端口与 PBP/PIP 能力。
 - **主画面输入源切换 (VCP `0x60`)**：支持 USB-C (`0x1B`)、DisplayPort 1/2 (`0x0F`/`0x10`)、HDMI 1/2 (`0x11`/`0x12`)、VGA (`0x01`) 等。
@@ -44,6 +45,14 @@
 ```powershell
 .\DellMonitorControl.exe --monitor P3421W --swap-video
 .\DellMonitorControl.exe --monitor P3421W --swap-usb
+```
+
+断开或重新连接本机 Windows 到某一台显示器的视频信号输出：
+```powershell
+.\DellMonitorControl.exe --outputs | Out-String
+.\DellMonitorControl.exe --disconnect P3421W
+.\DellMonitorControl.exe --reconnect P3421W
+.\DellMonitorControl.exe --reconnect all
 ```
 
 ## 常用 Dell DDC/CI VCP 码参考
